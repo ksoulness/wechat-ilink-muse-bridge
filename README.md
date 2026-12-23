@@ -26,6 +26,16 @@
 
 - [wechat-ilink-grokbot-bridge](https://github.com/JiahaoZhang2001/wechat-ilink-grokbot-bridge)（JiahaoZhang2001）— Grok Bot 改编版：`ilink.py` 不动，只加 driver 层，用签名 webhook 唤醒 Grok Bot 回复
 
+## 生产嫁接（ksoulness fork）
+
+一套真实长期运行的部署在上游之上多嫁接了三件，整理在
+[`docs/production-fusion.md`](docs/production-fusion.md) 与
+[`examples/production-graft/`](examples/production-graft/)：
+每日精确「保活」刷新 `context_token` 推送窗口且静默不唤醒 agent、
+主动推送配额账本（约 10 条/窗口，满额拒发不烧额度）、
+wx-bot 兼容发送 shim（旧 cron 接口不变直接切换），
+外加 Hybrid 拓扑、旧桥可回滚与验收四条的实录。
+
 ## 在 Muse 里快速部署
 
 把这句话发给你的 Muse：
