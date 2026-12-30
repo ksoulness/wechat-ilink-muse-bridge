@@ -32,7 +32,7 @@
 [`docs/production-fusion.md`](docs/production-fusion.md) 与
 [`examples/production-graft/`](examples/production-graft/)：
 每日精确「保活」刷新 `context_token` 推送窗口且静默不唤醒 agent、
-主动推送配额账本（约 10 条/窗口，满额拒发不烧额度）、
+主动推送统一账本（约 10 条/窗口，7/8/9 条提醒剩余次数、满 9 排队合并绝不发第 10 条、24h 到期前提醒，规则见 docs/wechat-rules.md）、
 wx-bot 兼容发送 shim（旧 cron 接口不变直接切换），
 外加 Hybrid 拓扑、旧桥可回滚与验收四条的实录。
 

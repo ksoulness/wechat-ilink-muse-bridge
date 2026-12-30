@@ -89,6 +89,39 @@ BRIDGE = os.environ.get(
 )
 
 
+def _count_outbound():
+    """Count one successful outbound message in the push-window ledger.
+
+    Production graft (docs/wechat-rules.md): direct replies count as
+    consecutive outbound too, not only proactive pushes via the shim.
+    Best-effort: a ledger failure must never fail a delivered send.
+    Proactive text/media are counted by the graft shim (wx_send.py),
+    so only cmd_send / cmd_send_media call this.
+    """
+    try:
+        path = os.path.join(BRIDGE, "keepalive-window.json")
+        lock_path = os.path.join(BRIDGE, ".keepalive-window.lock")
+        with open(lock_path, "w") as lock_fh:
+            if fcntl is not None:
+                fcntl.flock(lock_fh, fcntl.LOCK_EX)
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    state = json.load(fh)
+                if not isinstance(state, dict):
+                    state = {}
+            except Exception:
+                state = {}
+            used = int(state.get("consecutive_outbound",
+                                 state.get("proactive_used", 0)) or 0) + 1
+            state["proactive_used"] = used
+            state["consecutive_outbound"] = used
+            fd, tmp = tempfile.mkstemp(dir=BRIDGE, prefix=".win-")
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(state, fh, ensure_ascii=False)
+            os.replace(tmp, path)
+    except Exception:
+        pass
+
 def _tighten_dir(path):
     """Best-effort: a state dir holding credentials must not stay
     group/other-readable. New dirs are created 0700 (see below);
@@ -4847,6 +4880,7 @@ def cmd_send(to_user_id, context_token, text, key=None):
             "at": int(time.time())}})
         _record_delivery_pending(str(data["message_id"]), to_user_id,
                                  client_id, "text")
+    _count_outbound()
     print("SEND_OK")
     return 0
 
@@ -5926,6 +5960,7 @@ def cmd_send_media(to_user_id, context_token, path, media_type, playtime_ms=0, k
             "media_path": path}})
         _record_delivery_pending(str(data_resp["message_id"]), to_user_id,
                                  client_id, "media")
+    _count_outbound()
     print("SEND_OK")
     return 0
 

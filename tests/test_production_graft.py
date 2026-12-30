@@ -44,16 +44,31 @@ class PrefilterTests(unittest.TestCase):
             prefilter.filter_queue(str(queue), str(state), now=123.0), 1)
         self.assertEqual(json.loads(queue.read_text(encoding="utf-8")),
                          {"msgs": [{"text": "在吗"}], "extra": 1})
-        self.assertEqual(json.loads(state.read_text(encoding="utf-8")),
-                         {"proactive_used": 0, "other": "kept",
-                          "last_keepalive_ts": 123.0})
+        st = json.loads(state.read_text(encoding="utf-8"))
+        self.assertEqual(st["proactive_used"], 0)
+        self.assertEqual(st["consecutive_outbound"], 0)
+        self.assertEqual(st["last_keepalive_ts"], 123.0)
+        self.assertEqual(st["last_inbound_at"], 123.0)
+        self.assertEqual(st["other"], "kept")
 
-    def test_near_miss_text_is_a_real_message(self):
+    def test_near_miss_text_is_a_real_message_but_resets_window(self):
         queue = self.dir / "ilink-pending.json"
         state = self.dir / "keepalive-window.json"
-        _write(queue, {"msgs": [{"text": "保活。"}, {"text": "保活一下"}]})
-        self.assertEqual(prefilter.filter_queue(str(queue), str(state)), 0)
-        self.assertFalse(state.exists())
+        _write(queue, {"msgs": [{"message_id": "a", "text": "保活。"},
+                                {"message_id": "b", "text": "保活一下"}]})
+        _write(state, {"proactive_used": 5, "consecutive_outbound": 5})
+        self.assertEqual(
+            prefilter.filter_queue(str(queue), str(state), now=9.0), 0)
+        # Real messages stay queued, but any owner inbound resets.
+        self.assertEqual(len(json.loads(queue.read_text())["msgs"]), 2)
+        self.assertEqual(
+            json.loads(state.read_text())["consecutive_outbound"], 0)
+        # Same batch seen again must not reset a second time.
+        _write(state, {**json.loads(state.read_text()),
+                       "proactive_used": 3, "consecutive_outbound": 3})
+        prefilter.filter_queue(str(queue), str(state), now=10.0)
+        self.assertEqual(
+            json.loads(state.read_text())["consecutive_outbound"], 3)
 
     def test_corrupt_queue_is_left_alone(self):
         queue = self.dir / "ilink-pending.json"
@@ -77,8 +92,9 @@ class ShimTests(unittest.TestCase):
         home.mkdir(exist_ok=True)
         data.mkdir(exist_ok=True)
         (home / "ilink.py").write_text(
-            "import sys; sys.stdin.read(); print('stub'); sys.exit(%d)\n"
-            % stub_rc)
+            "import sys; open(%r, 'w').write(sys.stdin.read());"
+            " print('stub'); sys.exit(%d)\n"
+            % (str(self.dir / "sent-body.txt"), stub_rc))
         _write(data / "keepalive-window.json", {"proactive_used": used})
         env = dict(os.environ, ILINK_HOME=str(home), ILINK_DATA_DIR=str(data),
                    ILINK_PYTHON=sys.executable, ILINK_PROACTIVE_LIMIT=limit)
@@ -95,13 +111,20 @@ class ShimTests(unittest.TestCase):
         self.assertEqual(
             json.loads((data / "keepalive-window.json").read_text())["proactive_used"], 3)
 
-    def test_shim_refuses_at_quota_without_sending(self):
-        proc, data = self._run_shim(used=10)
-        self.assertEqual(proc.returncode, 3)
-        self.assertIn("quota-exhausted", proc.stderr)
-        self.assertEqual(
-            json.loads((data / "keepalive-window.json").read_text())["proactive_used"], 10)
-        self.assertIn("quota-exhausted", (data / "failure.log").read_text())
+    def test_shim_queues_at_nine_without_sending(self):
+        proc, data = self._run_shim(used=9)
+        self.assertEqual(proc.returncode, 4)
+        self.assertIn("queued", proc.stderr)
+        st = json.loads((data / "keepalive-window.json").read_text())
+        self.assertEqual(st["proactive_used"], 9)
+        self.assertEqual(st["queued_summary"]["text"], "hello")
+        self.assertFalse((self.dir / "sent-body.txt").exists())
+
+    def test_shim_suffix_at_seven_eight_nine(self):
+        for used, suffix in ((6, "剩余3次"), (7, "剩2次"), (8, "剩1次")):
+            proc, data = self._run_shim(used=used)
+            self.assertEqual(proc.returncode, 0)
+            self.assertIn(suffix, (self.dir / "sent-body.txt").read_text())
 
     def test_shim_failure_does_not_burn_quota(self):
         proc, data = self._run_shim(used=2, stub_rc=5)
